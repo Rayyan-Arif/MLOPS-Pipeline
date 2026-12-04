@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 import joblib
 import numpy as np
@@ -12,8 +13,10 @@ from sklearn.metrics import (
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
+
+run_timestamp = datetime.now(timezone.utc).strftime("%b-%d-%Y_%H-%M-%S").lower()
 
 def train_models(features_paths={
     "classification_features": "data/processed/features_classification.csv",
@@ -80,7 +83,7 @@ def train_models(features_paths={
         {
             "task": "classification",
             "version": "final_improved",
-            "model_name": "gaussian_nb_log1p_scaled",
+            "model_name": "gaussian_nb_threshold",
             "accuracy": cls_accuracy,
             "f1_score": cls_f1,
             "mae": None,
@@ -88,7 +91,7 @@ def train_models(features_paths={
             "r2": None,
         }
     )
-    joblib.dump(improved_classification_model, models_directory / "classification_model.joblib")
+    joblib.dump(improved_classification_model, models_directory / f"classification_model_{run_timestamp}.joblib")
 
     # 2. Improve Regression: Tuned DecisionTreeRegressor
     regression_df = pd.read_csv(features_paths["regression_features"])
@@ -149,7 +152,7 @@ def train_models(features_paths={
             "r2": reg_r2,
         }
     )
-    joblib.dump(improved_regression_model, models_directory / "regression_model.joblib")
+    joblib.dump(improved_regression_model, models_directory / f"regression_model__{run_timestamp}.joblib")
 
     # 3. Improve Time Series: tuned tree
     timeseries_df = pd.read_csv(features_paths["timeseries_features"], parse_dates=["date"])
@@ -198,13 +201,13 @@ def train_models(features_paths={
             "r2": ts_r2,
         }
     )
-    joblib.dump(improved_timeseries_model, models_directory / "timeseries_model.joblib")
+    joblib.dump(improved_timeseries_model, models_directory / f"timeseries_model_{run_timestamp}.joblib")
 
     results_df = pd.DataFrame(experiment_records)
     results_df.to_csv(reports_directory / "final_model_metrics.csv", index=False)
     print("\nSaved final models to models/ and metrics to reports/final_model_metrics.csv")
 
-
+    return 1, run_timestamp
 
 if __name__ == "main":
     train_models()

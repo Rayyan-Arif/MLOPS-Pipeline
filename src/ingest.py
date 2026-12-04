@@ -11,12 +11,16 @@ def clean_retail_data(
     df = pd.read_csv(raw_file)
 
     df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"])
-    df["Invoice"] = df["Invoice"].astype(str).str.strip()
     df["StockCode"] = df["StockCode"].astype(str).str.strip()
+    df["Invoice"] = df["Invoice"].astype(str).str.strip()
     df["Customer ID"] = (df["Customer ID"].astype(str).str.strip().str.replace(".0", "", regex=False))
-    df.loc[df["Customer ID"].isin(["", "nan", "None"]), "Customer ID"] = None
+    df["Customer ID"] = df["Customer ID"].replace(["", "nan", "None"], pd.NA).fillna(-1)
 
-    df["Is Cancelled"] = df["Invoice"].str.startswith("C") | (df["Quantity"] < 0)
+    df["Is Cancelled"] = df["Invoice"].str.startswith("C")
+    # base_invoice = df["Invoice"].astype(str).str.strip().str.removeprefix("C")
+    # is_cancelled = df["Is Cancelled"].astype(bool)
+    # df["Invoice"] = ("C" + base_invoice).where(is_cancelled, "N" + base_invoice)
+    df["Quantity"] = df["Quantity"].where(~df["Is Cancelled"], -df["Quantity"].abs())
 
     df = df.dropna(subset=["Invoice", "StockCode"])
     df = df.drop_duplicates()

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetailPulse Forecaster</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #0b0f19;
+      color: #f3f4f6;
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 16px;
+    }
+    .card {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    label { display: block; font-size: 13px; color: #9ca3af; margin-top: 10px; }
+    input, select, textarea, button {
+      width: 100%;
+      box-sizing: border-box;
+      margin-top: 6px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #374151;
+      background: #0b0f19;
+      color: #f9fafb;
+    }
+    button {
+      background: #2563eb;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 16px;
+    }
+    button:hover { background: #1d4ed8; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tabs button { margin-top: 0; background: #1f2937; }
+    .tabs button.active { background: #2563eb; }
+    pre {
+      background: #090d16;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 13px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h2>RetailPulse — Retail Intelligence</h2>
+
+  <div class="card">
+    <label for="modelSelect">Select Prediction Model</label>
+    <select id="modelSelect" onchange="renderFields()">
+      <option value="timeseries">Daily Revenue Forecast (Time-Series)</option>
+      <option value="regression">Order Line Revenue (Regression)</option>
+      <option value="classification">Order Cancellation Risk (Classification)</option>
+    </select>
+
+    <label>Input Method</label>
+    <div class="tabs">
+      <button type="button" id="tab-numeric" class="active" onclick="setMode('numeric')">Numeric Form</button>
+      <button type="button" id="tab-json" onclick="setMode('json')">Raw JSON</button>
+      <button type="button" id="tab-file" onclick="setMode('file')">CSV / JSON File</button>
+    </div>
+
+    <div id="mode-numeric"></div>
+
+    <div id="mode-json" class="hidden">
+      <label for="jsonInput">JSON Payload</label>
+      <textarea id="jsonInput" rows="6"></textarea>
+    </div>
+
+    <div id="mode-file" class="hidden">
+      <label for="fileInput">Upload .csv or .json File</label>
+      <input type="file" id="fileInput" accept=".csv,.json" />
+      <small id="fileHint" style="color:#9ca3af; display:block; margin-top:6px;"></small>
+    </div>
+
+    <button type="button" onclick="runPrediction()">Run Prediction</button>
+  </div>
+
+  <div class="card">
+    <strong>Result</strong>
+    <pre id="output">Waiting for input...</pre>
+  </div>
+
+  <script>
+    const SCHEMAS = {
+      timeseries: {
+        day_of_week: 2,
+        month: 11,
+        lag_1d: 15200.5,
+        lag_7d: 14800.0
+      },
+      regression: {
+        hour: 14,
+        day_of_week: 2,
+        month: 11,
+        stock_tx_count: 120,
+        stock_avg_price: 4.5
+      },
+      classification: {
+        hour: 14,
+        day_of_week: 2,
+        month: 11,
+        stock_tx_count: 120,
+        stock_avg_price: 4.5
+      }
+    };
+
+    let currentMode = "numeric";
+
+    function setMode(mode) {
+      currentMode = mode;
+      ["numeric", "json", "file"].forEach(m => {
+        document.getElementById(`mode-${m}`).classList.toggle("hidden", m !== mode);
+        document.getElementById(`tab-${m}`).classList.toggle("active", m === mode);
+      });
+    }
+
+    function renderFields() {
+      const model = document.getElementById("modelSelect").value;
+      const sample = SCHEMAS[model];
+      const container = document.getElementById("mode-numeric");
+      container.innerHTML = "";
+
+      Object.entries(sample).forEach(([key, val]) => {
+        container.innerHTML += `
+          <label for="field-${key}">${key}</label>
+          <input id="field-${key}" type="number" step="any" value="${val}" />
+        `;
+      });
+
+      document.getElementById("jsonInput").value = JSON.stringify(sample, null, 2);
+      document.getElementById("fileHint").textContent =
+        "Required columns: " + Object.keys(sample).join(", ");
+    }
+
+    async function runPrediction() {
+      const model = document.getElementById("modelSelect").value;
+      const output = document.getElementById("output");
+      output.textContent = "Running...";
+
+      try {
+        let res;
+        if (currentMode === "numeric") {
+          const payload = {};
+          Object.keys(SCHEMAS[model]).forEach(key => {
+            payload[key] = Number(document.getElementById(`field-${key}`).value);
+          });
+          res = await fetch(`/predict/${model}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+        } else if (currentMode === "json") {
+          res = await fetch(`/predict/${model}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: document.getElementById("jsonInput").value
+          });
+        } else {
+          const fileInput = document.getElementById("fileInput");
+          if (!fileInput.files.length) {
+            output.textContent = "Please choose a .csv or .json file first.";
+            return;
+          }
+          const formData = new FormData();
+          formData.append("file", fileInput.files[0]);
+          res = await fetch(`/predict/upload/${model}`, {
+            method: "POST",
+            body: formData
+          });
+        }
+
+        const data = await res.json();
+        output.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        output.textContent = "Error: " + err.message;
+      }
+    }
+
+    renderFields();
+  </script>
+</body>
+</html>

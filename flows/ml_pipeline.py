@@ -1,10 +1,16 @@
+import json
+import os
 from pathlib import Path
-import runpy
+from dotenv import load_dotenv
 from prefect import flow, task
+import urllib
 from src.ingest import clean_retail_data
 from src.evaluate import validate_data
 from src.features import create_features
 from src.train import train_models
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
 
 @task(name="clean_retail_data", retries=1, retry_delay_seconds=5)
 def clean_retail_data_task(raw_path: str = "data/raw/online_retail.csv", out_path: str = "data/processed/cleaned_retail.csv") -> str:
@@ -42,16 +48,37 @@ def train_models_task(features_path, train_script_path: str = "src/train.py"):
     if not script.exists():
         raise FileNotFoundError(f"Training script not found: {script}")
 
-    train_models(features_path)
+    return train_models(features_path)
+
+
+@task
+def send_alert(title: str, message: str) -> None:
+    webhook_url = os.getenv("PREFECT_ALERT_WEBHOOK_URL")
+    if not webhook_url:
+        return
+
+    payload = json.dumps({"content": f"**{title}**\n{message}"}).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "RetailPulsePrefectBot/1.0 (+https://example.local)",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10):
+        pass
 
 
 @flow(name="prefect_ml_pipeline", log_prints=True)
-def prefect_ml_pipeline() -> dict[str, str]:
+def prefect_ml_pipeline():
     cleaned_csv = clean_retail_data_task()
     validated_csv = validate_with_deepchecks_task(cleaned_csv)
     features_path = build_features_task(validated_csv)
-    train_models_task(features_path)
-    print("Pipeline finished!")
+    is_success, time = train_models_task(features_path)
+    status = "Succeeded" if is_success else "Failed"
+    send_alert("Prefect Pipeline status", f"Pipeline {status} at {time}")
 
 
 if __name__ == "__main__":
