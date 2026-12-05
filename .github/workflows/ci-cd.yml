@@ -1,0 +1,127 @@
+name: RetailPulse CI/CD Pipeline
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: retailpulse-api
+  CONTAINER_NAME: retailpulse-test-container
+
+jobs:
+  checks-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest ruff
+
+      - name: Run code checks
+        run: |
+          python -m compileall -q .
+          ruff check .
+
+      - name: Run Prefect pipeline
+        env:
+          PREFECT_ALERT_WEBHOOK_URL: ${{ secrets.PREFECT_ALERT_WEBHOOK_URL }}
+        run: |
+          python -m flows.ml_pipeline
+
+      - name: Run pytest
+        run: |
+          pytest -v
+
+  docker-build-and-run:
+    needs: checks-and-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build -t ${{ env.IMAGE_NAME }}:latest .
+
+      - name: Run Docker container
+        env:
+          PREFECT_ALERT_WEBHOOK_URL: ${{ secrets.PREFECT_ALERT_WEBHOOK_URL }}
+        run: |
+          docker run -d \
+            --name ${{ env.CONTAINER_NAME }} \
+            -p 8000:8000 \
+            -e PREFECT_ALERT_WEBHOOK_URL="${{ env.PREFECT_ALERT_WEBHOOK_URL }}" \
+            ${{ env.IMAGE_NAME }}:latest
+
+          sleep 5
+          docker ps -f "name=${{ env.CONTAINER_NAME }}"
+          curl -fsS http://localhost:8000/docs > /dev/null || curl -fsS http://localhost:8000/
+
+      - name: Stop and clean up container on exit
+        if: always()
+        run: |
+          docker rm -f ${{ env.CONTAINER_NAME }} || true
+
+  notify-discord:
+    needs: [checks-and-tests, docker-build-and-run]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      CICD_ALERT_WEBHOOK_URL: ${{ secrets.CICD_ALERT_WEBHOOK_URL }}
+      CHECKS_RESULT: ${{ needs.checks-and-tests.result }}
+      DOCKER_RESULT: ${{ needs.docker-build-and-run.result }}
+      REPO_NAME: ${{ github.repository }}
+      BRANCH_REF: ${{ github.ref_name }}
+      RUN_ID: ${{ github.run_id }}
+      SERVER_URL: ${{ github.server_url }}
+    steps:
+      - name: Send CI/CD notification to Discord
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          import urllib.request
+
+          url = os.getenv("CICD_ALERT_WEBHOOK_URL")
+          if not url:
+              print("CICD_ALERT_WEBHOOK_URL not set; skipping Discord notification.")
+              raise SystemExit(0)
+
+          checks = os.getenv("CHECKS_RESULT")
+          docker = os.getenv("DOCKER_RESULT")
+          overall = "SUCCESS" if checks == "success" and docker == "success" else "FAILED"
+          run_url = f"{os.getenv('SERVER_URL')}/{os.getenv('REPO_NAME')}/actions/runs/{os.getenv('RUN_ID')}"
+
+          content = (
+              f"**RetailPulse CI/CD — {overall}**\n"
+              f"• Branch: `{os.getenv('BRANCH_REF')}`\n"
+              f"• Checks, Prefect & Pytest: `{checks}`\n"
+              f"• Docker Build & Run: `{docker}`\n"
+              f"• Run Details: {run_url}"
+          )
+
+          req = urllib.request.Request(
+              url,
+              data=json.dumps({"content": content}).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "RetailPulseGitHubActions/1.0 (+https://github.com)",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=10) as resp:
+              print(f"Sent Discord notification (status {resp.status}).")
+          EOF
