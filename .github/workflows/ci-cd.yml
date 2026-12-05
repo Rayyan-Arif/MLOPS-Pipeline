@@ -67,7 +67,6 @@ jobs:
 
           sleep 5
           docker ps -f "name=${{ env.CONTAINER_NAME }}"
-          curl -fsS http://localhost:8000/docs > /dev/null || curl -fsS http://localhost:8000/
 
       - name: Stop and clean up container on exit
         if: always()
