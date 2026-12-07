@@ -10,15 +10,15 @@ from sklearn.metrics import (
     root_mean_squared_error,
 )
 from sklearn.model_selection import train_test_split
-from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVR
+from sklearn.svm import SVC, SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 reports_directory = Path("reports")
 reports_directory.mkdir(parents=True, exist_ok=True)
 experiment_records = []
+max_svm_train_rows = 10000
 
 # 1. Classification
 classification_df = pd.read_csv("data/processed/features_classification.csv")
@@ -51,9 +51,9 @@ classification_models = {
         StandardScaler(),
         LogisticRegression(max_iter=1000, random_state=42),
     ),
-    "naive_bayes": make_pipeline(
+    "svm": make_pipeline(
         StandardScaler(),
-        GaussianNB(),
+        SVC(cache_size=1000, random_state=42),
     ),
     "decision_tree_depth_5": DecisionTreeClassifier(
         max_depth=5,
@@ -64,7 +64,18 @@ classification_models = {
 
 print("=== 1. Classification (Is Cancelled) ===")
 for model_name, model in classification_models.items():
-    model.fit(classification_features_train, classification_target_train)
+    if model_name == "svm" and len(classification_features_train) > max_svm_train_rows:
+        svm_features_train, _, svm_target_train, _ = train_test_split(
+            classification_features_train,
+            classification_target_train,
+            train_size=max_svm_train_rows,
+            random_state=42,
+            stratify=classification_target_train,
+        )
+        model.fit(svm_features_train, svm_target_train)
+    else:
+        model.fit(classification_features_train, classification_target_train)
+
     predictions = model.predict(classification_features_test)
 
     accuracy = round(accuracy_score(classification_target_test, predictions), 4)
